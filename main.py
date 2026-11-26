@@ -36,6 +36,10 @@ def load_poster():
     if not blob.startswith(HEAD):
         print(f"{POSTER} is not a PNG", file=sys.stderr)
         raise SystemExit(1)
+    IHDR_LEN = 13
+    if struct.unpack(">I", blob[8:12])[0] != IHDR_LEN:
+        print(f"{POSTER} has a bad IHDR chunk", file=sys.stderr)
+        raise SystemExit(1)
     if blob[12:16] != b"IHDR":
         print(f"{POSTER} has no IHDR chunk", file=sys.stderr)
         raise SystemExit(1)
