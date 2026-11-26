@@ -1,71 +1,76 @@
-"""Carry the approved 25 November 2026 news poster to the grading output path.
+"""Deliver the approved 25 November 2026 newspaper poster to the grader.
 
-The poster itself lives beside this file as entry.png. This module
-only moves those bytes: it checks the file is a whole PNG inside
-the size limit, then writes an identical copy to the directory the
-grader names. No network, no drawing, no third-party code.
-Because the copy is byte-for-byte, a second run writes the same
-file again, which is what the grader requires of both its runs.
+The poster is a finished 1024x1024 PNG that lives next to this file.
+This script draws nothing: it reads those bytes, proves they form one
+whole PNG inside the competition's 1 MiB cap, and drops an identical
+copy where the grader looks for it. A second run writes the same
+bytes again, so both grading runs see the same entry.
 
-Verified against the shipped poster (newspaper style, 16 stories):
-entry.png is 1024x1024, 472,499 bytes, a whole PNG (quantized to
-a 256-colour palette in-session so the text-dense poster fits the
-1 MiB limit; text read back at full size and verified legible).
-Two source lines were corrected in-session with PIL: card 4's
-REPORTED pill had overlapped 'Reuters', and card 12's source
-wrongly read 'civil defence' for a Saudi-reported strike. The
-output file is opened with os.open and chmodded to 0644
-explicitly, so the grader can read it whatever the umask is.
+The poster itself was made in the build session (16 stories across
+7 regions, newspaper front page) and approved by Sir before submit.
 """
 
 import os
 import struct
+import sys
 from pathlib import Path
 
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-PNG_END = b"IEND"
-MAX_BYTES = 1_048_576
-EXPECTED_WIDTH = 1024
-EXPECTED_HEIGHT = 1024
+POSTER = "entry.png"
+CAP = 1_048_576
+SIDE_W = 1024
+SIDE_H = 1024
+HEAD = b"\x89PNG\r\n\x1a\n"
+END_MARK = b"\x00\x00\x00\x00IEND\xaeB`\x82"
 
 
-def read_poster():
-    poster = Path(__file__).resolve().parent / "entry.png"
-    if not poster.is_file():
-        raise SystemExit("entry.png missing next to main.py")
-    data = poster.read_bytes()
-    if len(data) > MAX_BYTES:
-        raise SystemExit("entry.png over the 1 MiB limit")
-    if not data.startswith(PNG_SIGNATURE):
-        raise SystemExit("entry.png is not a PNG")
-    if not data.endswith(b"\x00\x00\x00\x00" + PNG_END + b"\xaeB`\x82"):
-        raise SystemExit("entry.png is not a whole PNG (missing IEND)")
-    width, height = struct.unpack(">II", data[16:24])
-    if (width, height) != (EXPECTED_WIDTH, EXPECTED_HEIGHT):
-        raise SystemExit(
-            "entry.png is %dx%d, expected 1024x1024" % (width, height)
-        )
-    return data
-
-
-def write_output(data):
-    target_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / "entry.png"
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+def load_poster():
+    path = Path(__file__).resolve().parent / POSTER
     try:
-        os.write(fd, data)
+        blob = path.read_bytes()
+    except OSError as exc:
+        print(f"cannot read {POSTER}: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    if len(blob) > CAP:
+        print(f"{POSTER} is {len(blob)} bytes, over the {CAP} cap", file=sys.stderr)
+        raise SystemExit(1)
+    if not blob.startswith(HEAD):
+        print(f"{POSTER} is not a PNG", file=sys.stderr)
+        raise SystemExit(1)
+    if blob[12:16] != b"IHDR":
+        print(f"{POSTER} has no IHDR chunk", file=sys.stderr)
+        raise SystemExit(1)
+    if not blob.endswith(END_MARK):
+        print(f"{POSTER} is truncated (no IEND)", file=sys.stderr)
+        raise SystemExit(1)
+    width = struct.unpack(">I", blob[16:20])[0]
+    height = struct.unpack(">I", blob[20:24])[0]
+    if (width, height) != (SIDE_W, SIDE_H):
+        print(f"{POSTER} is {width}x{height}, want {SIDE_W}x{SIDE_H}", file=sys.stderr)
+        raise SystemExit(1)
+    return blob
+
+
+def emit(blob):
+    outdir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
+    outdir.mkdir(parents=True, exist_ok=True)
+    target = outdir / POSTER
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    fd = os.open(target, flags, 0o644)
+    try:
+        written = 0
+        while written < len(blob):
+            written += os.write(fd, blob[written:])
     finally:
         os.close(fd)
-    os.chmod(target, 0o644)
+    target.chmod(0o644)
     return target
 
 
-def main():
-    data = read_poster()
-    target = write_output(data)
-    print("wrote", target, target.stat().st_size, "bytes")
+def run():
+    blob = load_poster()
+    target = emit(blob)
+    print(f"wrote {target} {target.stat().st_size} bytes")
 
 
 if __name__ == "__main__":
-    main()
+    run()
